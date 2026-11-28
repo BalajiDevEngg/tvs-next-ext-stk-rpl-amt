@@ -1,0 +1,15 @@
+<MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="ChipColor">@Status</MudChip>
+
+@code {
+    [Parameter, EditorRequired]
+    public RequestStatus Status { get; set; }
+
+    private Color ChipColor => Status switch
+    {
+        RequestStatus.Submitted => Color.Info,
+        RequestStatus.Approved => Color.Primary,
+        RequestStatus.Rejected => Color.Error,
+        RequestStatus.Fulfilled => Color.Success,
+        _ => Color.Default
+    };
+}

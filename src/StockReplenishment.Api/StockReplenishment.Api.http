@@ -1,0 +1,62 @@
+@baseUrl = http://localhost:5100
+
+GET {{baseUrl}}/api/stock-locations
+
+###
+
+GET {{baseUrl}}/api/replenishment-requests?status=Submitted&priority=Urgent&page=1&pageSize=10
+
+###
+
+GET {{baseUrl}}/api/replenishment-requests/1
+
+###
+
+# @name create
+POST {{baseUrl}}/api/replenishment-requests
+Content-Type: application/json
+
+{
+  "locationId": 1,
+  "priority": "Urgent",
+  "requestedBy": "K. Murugan",
+  "notes": "Station runs out before the end of the shift.",
+  "lines": [
+    { "articleNumber": "BOLT-M8-30", "description": "Hex bolt M8 x 30 mm, zinc plated", "quantity": 200 },
+    { "articleNumber": "NUT-M8", "description": "Hex nut M8, zinc plated", "quantity": 200 }
+  ]
+}
+
+###
+
+POST {{baseUrl}}/api/replenishment-requests/{{create.response.body.$.id}}/submit
+
+###
+
+GET {{baseUrl}}/api/replenishment-requests/{{create.response.body.$.id}}
+
+###
+
+POST {{baseUrl}}/api/replenishment-requests/{{create.response.body.$.id}}/approve
+Content-Type: application/json
+
+{ "reviewedBy": "S. Lakshmi" }
+
+###
+
+POST {{baseUrl}}/api/replenishment-requests/{{create.response.body.$.id}}/fulfill
+Content-Type: application/json
+
+{
+  "lines": [
+    { "articleNumber": "BOLT-M8-30", "quantity": 200 },
+    { "articleNumber": "NUT-M8", "quantity": 150 }
+  ]
+}
+
+###
+
+POST {{baseUrl}}/api/replenishment-requests/2/reject
+Content-Type: application/json
+
+{ "reviewedBy": "V. Saravanan", "reason": "Duplicate of an open request." }

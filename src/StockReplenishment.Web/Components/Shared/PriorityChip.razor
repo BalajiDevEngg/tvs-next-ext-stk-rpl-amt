@@ -1,0 +1,13 @@
+<MudChip T="string" Size="Size.Small" Variant="Variant.Text" Color="ChipColor">@Priority</MudChip>
+
+@code {
+    [Parameter, EditorRequired]
+    public RequestPriority Priority { get; set; }
+
+    private Color ChipColor => Priority switch
+    {
+        RequestPriority.Urgent => Color.Error,
+        RequestPriority.Normal => Color.Info,
+        _ => Color.Default
+    };
+}

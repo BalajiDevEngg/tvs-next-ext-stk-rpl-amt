@@ -1,0 +1,302 @@
+@page "/requests/{Id:int}"
+@implements IDisposable
+@inject ReplenishmentApiClient Api
+@inject ISnackbar Snackbar
+
+<PageTitle>Request #@Id</PageTitle>
+
+<MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center" Class="mb-4">
+    <MudText Typo="Typo.h5">Request #@Id</MudText>
+    <MudButton Href="requests" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ArrowBack">Back to list</MudButton>
+</MudStack>
+
+@if (_request is null)
+{
+    @if (_loadFailed)
+    {
+        <MudAlert Severity="Severity.Error">The request could not be loaded.</MudAlert>
+    }
+    else
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+    }
+}
+else
+{
+    <MudGrid>
+        <MudItem xs="12" md="6">
+            <MudPaper Class="pa-4" Elevation="1">
+                <MudText Typo="Typo.h6" Class="mb-2">Details</MudText>
+                <MudSimpleTable Dense="true" Elevation="0">
+                    <tbody>
+                        <tr><th>Location</th><td>@_request.Location.Code - @_request.Location.Name</td></tr>
+                        <tr><th>Status</th><td><RequestStatusChip Status="_request.Status" /></td></tr>
+                        <tr><th>Priority</th><td><PriorityChip Priority="_request.Priority" /></td></tr>
+                        <tr><th>Requested by</th><td>@_request.RequestedBy</td></tr>
+                        <tr><th>Created</th><td>@DisplayFormat.Date(_request.CreatedAtUtc)</td></tr>
+                        <tr><th>Submitted</th><td>@DisplayFormat.Date(_request.SubmittedAtUtc)</td></tr>
+                        <tr><th>Reviewed</th><td>@ReviewSummary</td></tr>
+                        <tr><th>Fulfilled</th><td>@DisplayFormat.Date(_request.FulfilledAtUtc)</td></tr>
+                        @if (_request.Notes is not null)
+                        {
+                            <tr><th>Notes</th><td>@_request.Notes</td></tr>
+                        }
+                    </tbody>
+                </MudSimpleTable>
+            </MudPaper>
+        </MudItem>
+
+        <MudItem xs="12" md="6">
+            <MudPaper Class="pa-4" Elevation="1">
+                <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-2">
+                    <MudText Typo="Typo.h6">Stock availability</MudText>
+                    <StockCheckChip Status="_request.StockCheckStatus" />
+                </MudStack>
+
+                @switch (_request.StockCheckStatus)
+                {
+                    case StockCheckStatus.NotStarted:
+                        <MudText>Stock is checked automatically when the request is submitted.</MudText>
+                        break;
+                    case StockCheckStatus.Pending:
+                        <MudText Class="mb-2">Checking stock with the warehouse system. This page updates automatically.</MudText>
+                        <MudProgressLinear Indeterminate="true" Color="Color.Info" />
+                        break;
+                    case StockCheckStatus.Failed:
+                        <MudAlert Severity="Severity.Error" Class="mb-2">@_request.StockCheckError</MudAlert>
+                        @if (_request.Status == RequestStatus.Submitted)
+                        {
+                            <MudButton Variant="Variant.Outlined" Color="Color.Primary" Disabled="_busy" OnClick="RetryStockCheckAsync">
+                                Retry stock check
+                            </MudButton>
+                        }
+                        break;
+                    default:
+                        <MudText>Checked on @DisplayFormat.Date(_request.StockCheckCompletedAtUtc). Available quantities are shown per line below.</MudText>
+                        break;
+                }
+            </MudPaper>
+
+            @switch (_request.Status)
+            {
+                case RequestStatus.Draft:
+                    <MudPaper Class="pa-4 mt-4" Elevation="1">
+                        <MudText Typo="Typo.h6" Class="mb-2">Draft</MudText>
+                        <MudStack Row="true">
+                            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="SubmitAsync">
+                                Submit for approval
+                            </MudButton>
+                            <MudButton Variant="Variant.Outlined" Href="@($"requests/{Id}/edit")">Edit</MudButton>
+                        </MudStack>
+                    </MudPaper>
+                    break;
+                case RequestStatus.Submitted:
+                    <MudPaper Class="pa-4 mt-4" Elevation="1">
+                        <MudText Typo="Typo.h6" Class="mb-2">Review</MudText>
+                        <MudTextField @bind-Value="_reviewer" Label="Reviewer" Immediate="true" />
+                        <MudTextField @bind-Value="_rejectionReason" Label="Rejection reason" Lines="2" Immediate="true"
+                                      HelperText="Required when rejecting." />
+                        <MudStack Row="true" Class="mt-3">
+                            <MudButton Variant="Variant.Filled" Color="Color.Success" Disabled="!CanApprove" OnClick="ApproveAsync">Approve</MudButton>
+                            <MudButton Variant="Variant.Filled" Color="Color.Error" Disabled="!CanReject" OnClick="RejectAsync">Reject</MudButton>
+                        </MudStack>
+                        @if (!IsStockCheckComplete)
+                        {
+                            <MudText Typo="Typo.caption">Approval is available once the stock check has completed.</MudText>
+                        }
+                    </MudPaper>
+                    break;
+                case RequestStatus.Approved:
+                    <MudPaper Class="pa-4 mt-4" Elevation="1">
+                        <MudText Typo="Typo.h6" Class="mb-2">Fulfilment</MudText>
+                        <MudText Class="mb-2">Enter the delivered quantity for each line, then mark the request as fulfilled.</MudText>
+                        <MudButton Variant="Variant.Filled" Color="Color.Success" Disabled="_busy" OnClick="FulfillAsync">
+                            Mark as fulfilled
+                        </MudButton>
+                    </MudPaper>
+                    break;
+                case RequestStatus.Rejected:
+                    <MudAlert Severity="Severity.Warning" Class="mt-4">Rejected: @_request.RejectionReason</MudAlert>
+                    break;
+            }
+        </MudItem>
+    </MudGrid>
+
+    <MudTable Items="_request.Lines" Dense="true" Elevation="1" Class="mt-4">
+        <ToolBarContent>
+            <MudText Typo="Typo.h6">Line items</MudText>
+        </ToolBarContent>
+        <HeaderContent>
+            <MudTh>Article</MudTh>
+            <MudTh>Description</MudTh>
+            <MudTh Style="text-align: right">Requested</MudTh>
+            <MudTh Style="text-align: right">Available</MudTh>
+            <MudTh Style="text-align: right">Fulfilled</MudTh>
+        </HeaderContent>
+        <RowTemplate>
+            <MudTd DataLabel="Article">@context.ArticleNumber</MudTd>
+            <MudTd DataLabel="Description">@context.Description</MudTd>
+            <MudTd DataLabel="Requested" Style="text-align: right">@DisplayFormat.Quantity(context.RequestedQuantity)</MudTd>
+            <MudTd DataLabel="Available" Style="text-align: right">
+                <MudText Typo="Typo.body2" Color="AvailabilityColor(context)">@DisplayFormat.Quantity(context.AvailableQuantity)</MudText>
+            </MudTd>
+            <MudTd DataLabel="Fulfilled" Style="text-align: right">
+                @if (IsAwaitingFulfilment)
+                {
+                    <MudNumericField T="decimal" Value="_fulfilment[context.ArticleNumber]"
+                                     ValueChanged="value => _fulfilment[context.ArticleNumber] = value"
+                                     Min="0" Max="context.RequestedQuantity" Format="0.###"
+                                     Variant="Variant.Outlined" Margin="Margin.Dense" />
+                }
+                else
+                {
+                    @DisplayFormat.Quantity(context.FulfilledQuantity)
+                }
+            </MudTd>
+        </RowTemplate>
+    </MudTable>
+}
+
+@code {
+    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(2);
+
+    private readonly CancellationTokenSource _disposal = new();
+    private ReplenishmentRequestDto? _request;
+    private Dictionary<string, decimal> _fulfilment = [];
+    private string _reviewer = string.Empty;
+    private string _rejectionReason = string.Empty;
+    private bool _busy;
+    private bool _loadFailed;
+    private bool _polling;
+
+    [Parameter]
+    public int Id { get; set; }
+
+    private bool IsStockCheckComplete => _request?.StockCheckStatus
+        is StockCheckStatus.Available or StockCheckStatus.PartiallyAvailable or StockCheckStatus.Unavailable;
+
+    private bool IsAwaitingFulfilment => _request?.Status == RequestStatus.Approved;
+
+    private bool CanApprove => !_busy && IsStockCheckComplete && !string.IsNullOrWhiteSpace(_reviewer);
+
+    private bool CanReject => !_busy && !string.IsNullOrWhiteSpace(_reviewer) && !string.IsNullOrWhiteSpace(_rejectionReason);
+
+    private string ReviewSummary => _request?.ReviewedBy is { } reviewer
+        ? $"{reviewer} on {DisplayFormat.Date(_request.ReviewedAtUtc)}"
+        : "-";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        try
+        {
+            ShowRequest(await Api.GetRequestAsync(Id, _disposal.Token));
+        }
+        catch (ApiException exception)
+        {
+            _loadFailed = true;
+            Snackbar.Add(exception.Message, Severity.Error);
+        }
+    }
+
+    private Task SubmitAsync() =>
+        RunActionAsync(() => Api.SubmitRequestAsync(Id), "Request submitted. Checking stock availability.");
+
+    private Task RetryStockCheckAsync() =>
+        RunActionAsync(() => Api.RetryStockCheckAsync(Id), "Stock check restarted.");
+
+    private Task ApproveAsync() =>
+        RunActionAsync(() => Api.ApproveRequestAsync(Id, new ApproveRequestDto { ReviewedBy = _reviewer }), "Request approved.");
+
+    private Task RejectAsync() =>
+        RunActionAsync(
+            () => Api.RejectRequestAsync(Id, new RejectRequestDto { ReviewedBy = _reviewer, Reason = _rejectionReason }),
+            "Request rejected.");
+
+    private Task FulfillAsync()
+    {
+        var fulfilment = new FulfillRequestDto
+        {
+            Lines = _fulfilment
+                .Select(entry => new FulfilledLineDto { ArticleNumber = entry.Key, Quantity = entry.Value })
+                .ToList()
+        };
+
+        return RunActionAsync(() => Api.FulfillRequestAsync(Id, fulfilment), "Request marked as fulfilled.");
+    }
+
+    private async Task RunActionAsync(Func<Task<ReplenishmentRequestDto>> action, string successMessage)
+    {
+        _busy = true;
+        try
+        {
+            ShowRequest(await action());
+            Snackbar.Add(successMessage, Severity.Success);
+        }
+        catch (ApiException exception)
+        {
+            Snackbar.Add(exception.Message, Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void ShowRequest(ReplenishmentRequestDto request)
+    {
+        _request = request;
+        _fulfilment = request.Lines.ToDictionary(
+            line => line.ArticleNumber,
+            line => Math.Min(line.RequestedQuantity, line.AvailableQuantity ?? line.RequestedQuantity));
+
+        if (request.StockCheckStatus == StockCheckStatus.Pending && !_polling)
+        {
+            _ = PollStockCheckAsync();
+        }
+    }
+
+    private async Task PollStockCheckAsync()
+    {
+        _polling = true;
+        try
+        {
+            using var timer = new PeriodicTimer(PollInterval);
+            while (_request?.StockCheckStatus == StockCheckStatus.Pending && await timer.WaitForNextTickAsync(_disposal.Token))
+            {
+                ShowRequest(await Api.GetRequestAsync(Id, _disposal.Token));
+                StateHasChanged();
+            }
+
+            if (_request is { } request)
+            {
+                var severity = request.StockCheckStatus == StockCheckStatus.Failed ? Severity.Error : Severity.Info;
+                Snackbar.Add($"Stock check finished: {DisplayFormat.StockCheck(request.StockCheckStatus)}.", severity);
+            }
+        }
+        catch (OperationCanceledException) when (_disposal.IsCancellationRequested)
+        {
+        }
+        catch (ApiException exception)
+        {
+            Snackbar.Add(exception.Message, Severity.Error);
+        }
+        finally
+        {
+            _polling = false;
+        }
+    }
+
+    private static Color AvailabilityColor(ReplenishmentRequestLineDto line) => line.AvailableQuantity switch
+    {
+        null => Color.Default,
+        var available when available >= line.RequestedQuantity => Color.Success,
+        > 0 => Color.Warning,
+        _ => Color.Error
+    };
+
+    public void Dispose()
+    {
+        _disposal.Cancel();
+        _disposal.Dispose();
+    }
+}

@@ -1,0 +1,24 @@
+<MudChip T="string" Size="Size.Small" Variant="Variant.Text" Color="ChipColor" Icon="@ChipIcon">
+    @DisplayFormat.StockCheck(Status)
+</MudChip>
+
+@code {
+    [Parameter, EditorRequired]
+    public StockCheckStatus Status { get; set; }
+
+    private Color ChipColor => Status switch
+    {
+        StockCheckStatus.Pending => Color.Info,
+        StockCheckStatus.Available => Color.Success,
+        StockCheckStatus.PartiallyAvailable => Color.Warning,
+        StockCheckStatus.Unavailable or StockCheckStatus.Failed => Color.Error,
+        _ => Color.Default
+    };
+
+    private string? ChipIcon => Status switch
+    {
+        StockCheckStatus.Pending => Icons.Material.Filled.HourglassTop,
+        StockCheckStatus.Failed => Icons.Material.Filled.ErrorOutline,
+        _ => null
+    };
+}

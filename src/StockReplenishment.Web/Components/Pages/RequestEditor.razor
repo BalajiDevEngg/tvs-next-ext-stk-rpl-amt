@@ -1,0 +1,175 @@
+@page "/requests/new"
+@page "/requests/{Id:int}/edit"
+@inject ReplenishmentApiClient Api
+@inject NavigationManager Navigation
+@inject ISnackbar Snackbar
+
+<PageTitle>@Title</PageTitle>
+
+<MudText Typo="Typo.h5" Class="mb-4">@Title</MudText>
+
+@if (_draft is null)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else
+{
+    <MudForm @ref="_form">
+        <MudPaper Class="pa-4 mb-4" Elevation="1">
+            <MudGrid>
+                <MudItem xs="12" sm="6">
+                    <MudSelect T="int" Label="Stock location" @bind-Value="_draft.LocationId" For="@(() => _draft.LocationId)"
+                               ToStringFunc="LocationName">
+                        @foreach (var location in _locations)
+                        {
+                            <MudSelectItem T="int" Value="location.Id">@location.Code - @location.Name</MudSelectItem>
+                        }
+                    </MudSelect>
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudSelect T="RequestPriority" Label="Priority" @bind-Value="_draft.Priority">
+                        @foreach (var priority in Enum.GetValues<RequestPriority>())
+                        {
+                            <MudSelectItem T="RequestPriority" Value="priority">@priority</MudSelectItem>
+                        }
+                    </MudSelect>
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudTextField Label="Requested by" @bind-Value="_draft.RequestedBy" For="@(() => _draft.RequestedBy)" />
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudTextField Label="Notes" @bind-Value="_draft.Notes" For="@(() => _draft.Notes)" />
+                </MudItem>
+            </MudGrid>
+        </MudPaper>
+
+        <MudPaper Class="pa-4 mb-4" Elevation="1">
+            <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center">
+                <MudText Typo="Typo.h6">Line items</MudText>
+                <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Add" OnClick="AddLine">Add line</MudButton>
+            </MudStack>
+
+            @foreach (var line in _draft.Lines)
+            {
+                <MudGrid @key="line" Spacing="2">
+                    <MudItem xs="12" sm="3">
+                        <MudTextField Label="Article number" @bind-Value="line.ArticleNumber" For="@(() => line.ArticleNumber)" />
+                    </MudItem>
+                    <MudItem xs="12" sm="5">
+                        <MudTextField Label="Description" @bind-Value="line.Description" For="@(() => line.Description)" />
+                    </MudItem>
+                    <MudItem xs="9" sm="3">
+                        <MudNumericField T="decimal" Label="Quantity" @bind-Value="line.Quantity" For="@(() => line.Quantity)" Min="0" Format="0.###" />
+                    </MudItem>
+                    <MudItem xs="3" sm="1" Class="d-flex align-center">
+                        <MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error" aria-label="Remove line"
+                                       Disabled="@(_draft.Lines.Count == 1)" OnClick="() => RemoveLine(line)" />
+                    </MudItem>
+                </MudGrid>
+            }
+        </MudPaper>
+
+        <MudStack Row="true">
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_saving" OnClick="SaveAsync">Save draft</MudButton>
+            <MudButton Variant="Variant.Outlined" Href="@CancelUrl">Cancel</MudButton>
+        </MudStack>
+    </MudForm>
+}
+
+@code {
+    private MudForm? _form;
+    private RequestDraftDto? _draft;
+    private IReadOnlyList<StockLocationDto> _locations = [];
+    private bool _saving;
+
+    [Parameter]
+    public int? Id { get; set; }
+
+    private string Title => Id is null ? "New replenishment request" : $"Edit request #{Id}";
+
+    private string CancelUrl => Id is null ? "requests" : $"requests/{Id}";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        try
+        {
+            _locations = await Api.GetLocationsAsync();
+            _draft = Id is { } id ? await LoadDraftAsync(id) : NewDraft();
+        }
+        catch (ApiException exception)
+        {
+            Snackbar.Add(exception.Message, Severity.Error);
+        }
+    }
+
+    private async Task<RequestDraftDto?> LoadDraftAsync(int id)
+    {
+        var request = await Api.GetRequestAsync(id);
+        if (request.Status != RequestStatus.Draft)
+        {
+            Snackbar.Add("Only draft requests can be edited.", Severity.Warning);
+            Navigation.NavigateTo($"requests/{id}");
+            return null;
+        }
+
+        return new RequestDraftDto
+        {
+            LocationId = request.Location.Id,
+            Priority = request.Priority,
+            RequestedBy = request.RequestedBy,
+            Notes = request.Notes,
+            Lines = request.Lines
+                .Select(line => new RequestLineDraftDto
+                {
+                    ArticleNumber = line.ArticleNumber,
+                    Description = line.Description,
+                    Quantity = line.RequestedQuantity
+                })
+                .ToList()
+        };
+    }
+
+    private static RequestDraftDto NewDraft() => new() { Lines = [new RequestLineDraftDto()] };
+
+    private string LocationName(int locationId) =>
+        _locations.FirstOrDefault(location => location.Id == locationId) is { } location
+            ? $"{location.Code} - {location.Name}"
+            : string.Empty;
+
+    private void AddLine() => _draft?.Lines.Add(new RequestLineDraftDto());
+
+    private void RemoveLine(RequestLineDraftDto line) => _draft?.Lines.Remove(line);
+
+    private async Task SaveAsync()
+    {
+        if (_form is null || _draft is null)
+        {
+            return;
+        }
+
+        await _form.ValidateAsync();
+        if (!_form.IsValid)
+        {
+            return;
+        }
+
+        _saving = true;
+        try
+        {
+            var saved = Id is { } id
+                ? await Api.UpdateRequestAsync(id, _draft)
+                : await Api.CreateRequestAsync(_draft);
+
+            Snackbar.Add($"Request #{saved.Id} saved as draft.", Severity.Success);
+            Navigation.NavigateTo($"requests/{saved.Id}");
+        }
+        catch (ApiException exception)
+        {
+            Snackbar.Add(exception.Message, Severity.Error);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+}

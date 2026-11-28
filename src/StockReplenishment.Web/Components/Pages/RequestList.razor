@@ -1,0 +1,143 @@
+@page "/"
+@page "/requests"
+@inject ReplenishmentApiClient Api
+@inject NavigationManager Navigation
+@inject ISnackbar Snackbar
+
+<PageTitle>Replenishment requests</PageTitle>
+
+<MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center" Class="mb-4">
+    <MudText Typo="Typo.h5">Replenishment requests</MudText>
+    <MudButton Href="requests/new" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add">
+        New request
+    </MudButton>
+</MudStack>
+
+<MudPaper Class="pa-4 mb-4" Elevation="1">
+    <MudGrid>
+        <MudItem xs="12" sm="4">
+            <MudSelect T="RequestStatus?" Label="Status" Clearable="true"
+                       @bind-Value="_status" @bind-Value:after="ApplyFiltersAsync">
+                @foreach (var status in Enum.GetValues<RequestStatus>())
+                {
+                    <MudSelectItem T="RequestStatus?" Value="status">@status</MudSelectItem>
+                }
+            </MudSelect>
+        </MudItem>
+        <MudItem xs="12" sm="4">
+            <MudSelect T="RequestPriority?" Label="Priority" Clearable="true"
+                       @bind-Value="_priority" @bind-Value:after="ApplyFiltersAsync">
+                @foreach (var priority in Enum.GetValues<RequestPriority>())
+                {
+                    <MudSelectItem T="RequestPriority?" Value="priority">@priority</MudSelectItem>
+                }
+            </MudSelect>
+        </MudItem>
+        <MudItem xs="12" sm="4">
+            <MudSelect T="int?" Label="Location" Clearable="true"
+                       @bind-Value="_locationId" @bind-Value:after="ApplyFiltersAsync">
+                @foreach (var location in _locations)
+                {
+                    <MudSelectItem T="int?" Value="location.Id">@location.Code - @location.Name</MudSelectItem>
+                }
+            </MudSelect>
+        </MudItem>
+    </MudGrid>
+</MudPaper>
+
+<MudTable @ref="_table" T="ReplenishmentRequestSummaryDto" ServerData="LoadRequestsAsync"
+          Hover="true" Dense="true" Elevation="1" OnRowClick="OpenRequest" RowStyle="cursor: pointer;">
+    <HeaderContent>
+        <MudTh>#</MudTh>
+        <MudTh>Location</MudTh>
+        <MudTh>Priority</MudTh>
+        <MudTh>Status</MudTh>
+        <MudTh>Stock check</MudTh>
+        <MudTh>Lines</MudTh>
+        <MudTh>Requested by</MudTh>
+        <MudTh>Created</MudTh>
+    </HeaderContent>
+    <RowTemplate>
+        <MudTd DataLabel="#">@context.Id</MudTd>
+        <MudTd DataLabel="Location">@context.LocationCode</MudTd>
+        <MudTd DataLabel="Priority"><PriorityChip Priority="context.Priority" /></MudTd>
+        <MudTd DataLabel="Status"><RequestStatusChip Status="context.Status" /></MudTd>
+        <MudTd DataLabel="Stock check"><StockCheckChip Status="context.StockCheckStatus" /></MudTd>
+        <MudTd DataLabel="Lines">@context.LineCount</MudTd>
+        <MudTd DataLabel="Requested by">@context.RequestedBy</MudTd>
+        <MudTd DataLabel="Created">@DisplayFormat.Date(context.CreatedAtUtc)</MudTd>
+    </RowTemplate>
+    <NoRecordsContent>
+        <MudText>No requests match the selected filters.</MudText>
+    </NoRecordsContent>
+    <LoadingContent>
+        <MudText>Loading requests...</MudText>
+    </LoadingContent>
+    <PagerContent>
+        <MudTablePager PageSizeOptions="PageSizeOptions" />
+    </PagerContent>
+</MudTable>
+
+@code {
+    private static readonly int[] PageSizeOptions = [10, 20, 50];
+
+    private MudTable<ReplenishmentRequestSummaryDto>? _table;
+    private IReadOnlyList<StockLocationDto> _locations = [];
+    private RequestStatus? _status;
+    private RequestPriority? _priority;
+    private int? _locationId;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _locations = await Api.GetLocationsAsync();
+        }
+        catch (ApiException exception)
+        {
+            Snackbar.Add(exception.Message, Severity.Error);
+        }
+    }
+
+    private async Task<TableData<ReplenishmentRequestSummaryDto>> LoadRequestsAsync(TableState state, CancellationToken cancellationToken)
+    {
+        var query = new ReplenishmentRequestQuery
+        {
+            Status = _status,
+            Priority = _priority,
+            LocationId = _locationId,
+            Page = state.Page + 1,
+            PageSize = state.PageSize
+        };
+
+        try
+        {
+            var page = await Api.GetRequestsAsync(query, cancellationToken);
+            return new TableData<ReplenishmentRequestSummaryDto> { Items = page.Items, TotalItems = page.TotalCount };
+        }
+        catch (ApiException exception)
+        {
+            Snackbar.Add(exception.Message, Severity.Error);
+            return new TableData<ReplenishmentRequestSummaryDto> { Items = [], TotalItems = 0 };
+        }
+    }
+
+    private async Task ApplyFiltersAsync()
+    {
+        if (_table is null)
+        {
+            return;
+        }
+
+        _table.NavigateTo(0);
+        await _table.ReloadServerData();
+    }
+
+    private void OpenRequest(TableRowClickEventArgs<ReplenishmentRequestSummaryDto> args)
+    {
+        if (args.Item is not null)
+        {
+            Navigation.NavigateTo($"requests/{args.Item.Id}");
+        }
+    }
+}
